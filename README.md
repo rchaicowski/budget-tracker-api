@@ -1,3 +1,5 @@
+[![CI](https://github.com/rchaicowski/budget-tracker-api/actions/workflows/ci.yml/badge.svg)](https://github.com/rchaicowski/budget-tracker-api/actions/workflows/ci.yml)
+
 # Budget Tracker API
 
 A RESTful backend API built with **ASP.NET Core** and **PostgreSQL** for managing personal finances — accounts, transactions, categories, and budgets — with JWT authentication and per-user data isolation.
@@ -13,6 +15,7 @@ A RESTful backend API built with **ASP.NET Core** and **PostgreSQL** for managin
 * **Testing:** xUnit + EF Core InMemory provider
 * **API Docs:** Swagger / OpenAPI (Swashbuckle), with Bearer auth support in the UI
 * **Containerization:** Docker, Docker Compose (multi-stage build for a lean runtime image)
+* **Caching:** Redis via `IDistributedCache` (cache-aside, with graceful fallback to PostgreSQL)
 * **Version Control:** Git & GitHub
 
 ---
@@ -39,7 +42,7 @@ A RESTful backend API built with **ASP.NET Core** and **PostgreSQL** for managin
 
 ### Option A: Docker Compose (fastest)
 
-Spins up the API and a Postgres instance together, no local Postgres install needed:
+Spins up the API, a Postgres instance and Redis together, with nothing to install locally:
 
 ```bash
 docker compose up --build
@@ -89,6 +92,8 @@ If you'd rather run everything locally without Docker:
    ```
    Swagger UI is available at `/swagger` in development.
 
+> **Note:** Redis is optional for local runs. If nothing is listening on `127.0.0.1:6379`, the API falls back to the database (the status endpoint is just slower). To enable caching, run `docker run -d -p 127.0.0.1:6379:6379 redis:7-alpine`.
+
 ### Running Tests
 
 ```bash
@@ -132,7 +137,19 @@ Most endpoints require a JWT. To authenticate:
 ### Budgets (`/api/Budgets`) — requires authentication
 * `GET /api/Budgets` — List the current user's budgets
 * `POST /api/Budgets` — Create a budget for a category (one per category per user; limit must be greater than 0)
-* `GET /api/Budgets/status` — Spend vs. limit for each budget in the current month, with remaining amount (computed in a single database-side `GroupBy` query)
+* `GET /api/Budgets/status` — Spend vs. limit for each budget in the current month, with remaining amount (computed in a single database-side `GroupBy` query; cached in Redis per user per month, see Caching)
+
+---
+
+## Caching (Redis)
+
+`GET /api/Budgets/status` is the most expensive read, so it uses a cache-aside pattern on Redis (`IDistributedCache`):
+
+* **Key:** `budget-status:{userId}:{year}-{month}`: per user, per month, built in one place (`CacheKeyHelper`).
+* **Read path:** check Redis first; on a miss, run the database query and store the JSON result with a 5-minute expiry.
+* **Invalidation:** creating a budget, or creating, updating or deleting a transaction, removes that user's key so the next read recomputes.
+* **Failure behavior:** every Redis call is wrapped so an outage never fails a request. The API falls back to PostgreSQL (slower, still correct). Client timeouts are 250 ms, and the cache write is skipped once a read has already failed.
+* **Production:** Redis runs as a container on the same host, bound to `127.0.0.1` only, capped at 64 MB with LRU eviction. The Security Group exposes only ports 22 and 80.
 
 ---
 
@@ -145,7 +162,7 @@ Most endpoints require a JWT. To authenticate:
   ```
 * **Continuous Deployment:** After a successful build and image publish on `main`, the pipeline connects over SSH to the production EC2 instance and redeploys automatically — pulling the newly published image, stopping/removing the previous container, and starting the new one with `--restart unless-stopped`. A push to `main` that passes CI is live in production within minutes, with no manual deployment step.
 * **Branch protection** on `main` requires the CI job to pass before a pull request can be merged, so failing code cannot reach production.
-* **Production infrastructure:** AWS EC2 (Ubuntu) running the API as a Docker container, PostgreSQL (dedicated least-privilege role, not superuser), and Nginx as a reverse proxy terminating port 80 and forwarding to the container.
+* **Production infrastructure:** AWS EC2 (Ubuntu) running the API as a Docker container, PostgreSQL (dedicated least-privilege role, not superuser), Redis (container bound to loopback only, capped at 64 MB with LRU eviction), and Nginx as a reverse proxy terminating port 80 and forwarding to the container.
 
 ---
 
@@ -162,7 +179,7 @@ Most endpoints require a JWT. To authenticate:
 * [x] Budgets endpoints (per-category limits, current-month spend-vs-budget status)
 * [ ] Monthly reports/aggregation endpoint
 * [ ] Filtering & pagination on transaction list
-* [ ] Redis caching
+* [x] Redis caching (budget status: cache-aside, invalidation on writes, graceful fallback)
 * [ ] Rate limiting on auth endpoints
 * [ ] Receipt attachments (S3)
 * [ ] Recurring transactions worker (Python)
