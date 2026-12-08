@@ -162,7 +162,7 @@ Most endpoints require a JWT. To authenticate:
   ```
 * **Continuous Deployment:** After a successful build and image publish on `main`, the pipeline connects over SSH to the production EC2 instance and redeploys automatically — pulling the newly published image, stopping/removing the previous container, and starting the new one with `--restart unless-stopped`. A push to `main` that passes CI is live in production within minutes, with no manual deployment step.
 * **Branch protection** on `main` requires the CI job to pass before a pull request can be merged, so failing code cannot reach production.
-* **Production infrastructure:** AWS EC2 (Ubuntu) running the API as a Docker container, PostgreSQL (dedicated least-privilege role, not superuser), Redis (container bound to loopback only, capped at 64 MB with LRU eviction), and Nginx as a reverse proxy terminating port 80 and forwarding to the container.
+* **Production infrastructure:** AWS EC2 (Ubuntu) running the API as a Docker container, PostgreSQL (dedicated least-privilege role, not superuser), Redis (container bound to loopback only, capped at 64 MB with LRU eviction), and Nginx as a reverse proxy. Nginx terminates TLS on port 443 using a free Let's Encrypt certificate for the server's Elastic IP (short-lived, renewed automatically) and forwards to the container; the fixed Elastic IP keeps deploys and the certificate valid across restarts.
 
 ---
 
@@ -171,6 +171,7 @@ Most endpoints require a JWT. To authenticate:
 * Passwords are hashed with BCrypt; plaintext passwords are never stored or logged.
 * All account/transaction endpoints validate that the resource belongs to the authenticated user before returning or modifying it, preventing IDOR (Insecure Direct Object Reference) access to other users' data.
 * Secrets (DB credentials, JWT signing key) are kept out of source control via `dotnet user-secrets` locally; `appsettings.json` in the repo contains placeholder values only.
+* Production traffic is encrypted with HTTPS (TLS terminated at Nginx). The Security Group exposes only ports 22, 80 and 443; the database and Redis are not reachable from the internet, and Redis listens on loopback only.
 
 ---
 
@@ -186,3 +187,6 @@ Most endpoints require a JWT. To authenticate:
 * [x] Dockerized local dev environment
 * [x] CI/CD via GitHub Actions (build, test, publish to GHCR, auto-deploy on merge to `main`)
 * [x] AWS deployment (EC2 + Nginx + Docker, continuously deployed)
+* [x] HTTPS (Let's Encrypt certificate for the Elastic IP, renewal automated)
+* [ ] Redirect HTTP to HTTPS (after the first automatic renewal is verified)
+* [ ] Forwarded headers (real client IPs and scheme behind Nginx)
