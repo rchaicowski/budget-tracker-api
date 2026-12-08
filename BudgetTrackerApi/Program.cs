@@ -5,6 +5,7 @@ using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi;
 using Serilog;
 using BudgetTrackerApi.Data;
+using StackExchange.Redis;
 
 Log.Logger = new LoggerConfiguration()
     .WriteTo.Console()
@@ -25,6 +26,19 @@ try
     // 1. Register DbContext with PostgreSQL
     builder.Services.AddDbContext<BudgetDbContext>(options =>
         options.UseNpgsql(builder.Configuration.GetConnectionString("DefaultConnection")));
+
+    // 1.5. Register Redis Distributed Cache with forced fail-fast timeouts and IPv4 loopback address
+    builder.Services.AddStackExchangeRedisCache(options =>
+    {
+        var rawConn = builder.Configuration.GetConnectionString("Redis") ?? "127.0.0.1:6379";
+        var redisOptions = ConfigurationOptions.Parse(rawConn);
+        redisOptions.AbortOnConnectFail = false;
+        redisOptions.ConnectTimeout = 250;
+        redisOptions.SyncTimeout = 250;
+        redisOptions.AsyncTimeout = 250;
+        redisOptions.ConnectRetry = 1;
+        options.ConfigurationOptions = redisOptions;
+    });
 
     // 2. Register JWT Authentication
     var jwtKey = builder.Configuration["Jwt:Key"] ?? throw new InvalidOperationException("JWT Key not configured.");

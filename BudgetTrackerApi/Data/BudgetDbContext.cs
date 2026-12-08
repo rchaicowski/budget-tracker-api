@@ -17,6 +17,8 @@ public class BudgetDbContext : DbContext
     {
         base.OnModelCreating(modelBuilder);
 
+        modelBuilder.Entity<Budget>().ToTable("Budget");
+
         modelBuilder.Entity<Category>().HasData(
             new Category { Id = 1, Name = "Groceries" },
             new Category { Id = 2, Name = "Rent" },
